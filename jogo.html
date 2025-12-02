@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Caça-Palavras – Jogo do Saber</title>
+
+<style>
+    body {
+        font-family: Arial, sans-serif;
+        background: linear-gradient(135deg, #4a90e2, #50c878);
+        margin: 0;
+        padding: 20px;
+        color: white;
+        text-align: center;
+    }
+
+    .caixa {
+        background: rgba(0,0,0,0.35);
+        padding: 20px;
+        border-radius: 15px;
+        box-shadow: 0 0 10px rgba(0,0,0,0.4);
+        max-width: 500px;
+        margin: auto;
+    }
+
+    #grid {
+        margin: 20px auto;
+        width: 330px;
+        height: 330px;
+        display: grid;
+        grid-template-columns: repeat(11, 1fr);
+        grid-template-rows: repeat(11, 1fr);
+        gap: 3px;
+    }
+
+    .cell {
+        background: white;
+        color: black;
+        font-weight: bold;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        border-radius: 5px;
+        user-select: none;
+        cursor: pointer;
+        transition: 0.1s;
+    }
+
+    .selected {
+        background: #2081ff !important;
+        color: white;
+    }
+
+    .found {
+        background: #00ff77 !important;
+        color: black !important;
+    }
+
+    .pergunta-ok {
+        text-decoration: line-through;
+        color: #00ff77;
+        font-weight: bold;
+    }
+</style>
+</head>
+
+<body>
+
+<div class="caixa">
+    <h2>Caça-Palavras – Jogo do Saber</h2>
+
+    <h3>Perguntas:</h3>
+    <p id="p1"></p>
+    <p id="p2"></p>
+    <p id="p3"></p>
+
+    <div id="grid"></div>
+</div>
+
+<script>
+/* LISTAS (serão substituídas pelo arquivo palavra.html) */
+let perguntasLista = [];
+let respostasLista = [];
+
+/* --- FUNÇÃO PARA CARREGAR AS PERGUNTAS DO ARQUIVO palavra.html (CORRIGIDA) --- */
+async function carregarDados() {
+    try {
+        // CORREÇÃO: Usando caminho relativo direto, pois 'jogo.html' e 'palavra.html' estão no mesmo nível.
+        const caminho = "./palavra.html"; 
+        const resp = await fetch(caminho);
+
+        if (!resp.ok) {
+            throw new Error(`Erro ao carregar o arquivo: Status HTTP ${resp.status}. Verifique o caminho: ${caminho}`);
+        }
+
+        const texto = await resp.text();
+
+        let partes = texto.split("Respostas:");
+        
+        if (partes.length < 2) {
+            throw new Error("Formato do arquivo palavra.html inválido. Certifique-se de que contém 'Perguntas:' e 'Respostas:'.");
+        }
+
+        let blocoPerguntas = partes[0].replace("Perguntas:", "").trim();
+        let blocoRespostas = partes[1].trim();
+
+        perguntasLista = blocoPerguntas
+            .split("\n")
+            .map(p => p.trim())
+            .filter(p => p !== "");
+
+        respostasLista = blocoRespostas
+            .split("\n")
+            .map(r => r.trim().toUpperCase())
+            .filter(r => r !== "");
+        
+        if (perguntasLista.length < 3 || respostasLista.length < 3) {
+            throw new Error("Número insuficiente de perguntas/respostas no arquivo palavra.html (mínimo de 3).");
+        }
+
+        iniciar();
+    } catch (e) {
+        // O console.error é importante para ver detalhes no navegador
+        console.error("ERRO GRAVE ao carregar arquivo palavra.html:", e);
+        
+        // Alerta amigável ao usuário
+        alert("Erro ao carregar o arquivo de perguntas. Verifique o console para mais detalhes. " + (e.message || "Erro de rede/formato."));
+
+        // fallback mínimo
+        perguntasLista = ["Erro ao carregar (Padrão 1)", "Erro ao carregar (Padrão 2)", "Erro ao carregar (Padrão 3)"];
+        respostasLista = ["TESTE", "ERRO", "FALHA"];
+        iniciar();
+    }
+}
+
+/* VARIÁVEIS DO JOGO */
+let gridSize = 11;
+let grid = Array.from({length: gridSize}, () => Array(gridSize).fill(""));
+let perguntasEscolhidas = [];
+let respostasEscolhidas = [];
+let progresso = [false, false, false];
+let selecionadas = [];
+
+/* SORTEIA 3 PERGUNTAS */
+function escolherPerguntas() {
+    let usadas = new Set();
+    perguntasEscolhidas = [];
+    respostasEscolhidas = [];
+
+    let max = Math.min(3, perguntasLista.length);
+
+    while (perguntasEscolhidas.length < max) {
+        let i = Math.floor(Math.random() * perguntasLista.length);
+        if (!usadas.has(i)) {
+            usadas.add(i);
+            perguntasEscolhidas.push(perguntasLista[i]);
+            respostasEscolhidas.push(respostasLista[i]);
+        }
+    }
+}
+
+/* COLOCA PALAVRA NA GRADE */
+function colocarPalavra(palavra) {
+    palavra = palavra.toUpperCase();
+    const direcoes = [
+        {x:1,y:0}, {x:-1,y:0}, {x:0,y:1}, {x:0,y:-1},
+        {x:1,y:1}, {x:-1,y:-1}, {x:1,y:-1}, {x:-1,y:1}
+    ];
+
+    let colocado = false;
+    let tentativas = 0;
+    const MAX_TENTATIVAS = 100;
+
+    while (!colocado && tentativas < MAX_TENTATIVAS) {
+        tentativas++;
+        let dir = direcoes[Math.floor(Math.random()*direcoes.length)];
+        let linha = Math.floor(Math.random()*gridSize);
+        let coluna = Math.floor(Math.random()*gridSize);
+
+        let ok = true;
+        for (let i=0;i<palavra.length;i++){
+            let x=coluna+dir.x*i, y=linha+dir.y*i;
+            if (x<0 || x>=gridSize || y<0 || y>=gridSize) { ok=false; break; }
+            if (grid[y][x] !== "" && grid[y][x] !== palavra[i]) { ok=false; break; }
+        }
+        if (!ok) continue;
+
+        for (let i=0;i<palavra.length;i++){
+            let x=coluna+dir.x*i, y=linha+dir.y*i;
+            grid[y][x] = palavra[i];
+        }
+        colocado = true;
+    }
+    
+    if (!colocado) {
+        console.warn(`Não foi possível colocar a palavra: ${palavra} na grade.`);
+    }
+}
+
+/* PREENCHE RESTANTE */
+function preencherAleatorio() {
+    const letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (let y=0;y<gridSize;y++){
+        for (let x=0;x<gridSize;x++){
+            if (grid[y][x] === "")
+                grid[y][x] = letras[Math.floor(Math.random()*letras.length)];
+        }
+    }
+}
+
+/* MOSTRA GRID */
+function mostrarGrid() {
+    const g = document.getElementById("grid");
+    if (g) g.innerHTML = "";
+
+    for (let y=0; y<gridSize; y++){
+        for (let x=0; x<gridSize; x++){
+            let c = document.createElement("div");
+            c.className = "cell";
+            c.dataset.x = x;
+            c.dataset.y = y;
+            c.textContent = grid[y][x];
+
+            c.addEventListener("click", cliqueCelula);
+            g.appendChild(c);
+        }
+    }
+}
+
+/* CLIQUE NA CELULA */
+function cliqueCelula(e) {
+    let cel = e.target;
+
+    if (cel.classList.contains("found")) return;
+
+    if (cel.classList.contains("selected")) {
+        cel.classList.remove("selected");
+        selecionadas = selecionadas.filter(c => c !== cel);
+        return;
+    }
+
+    cel.classList.add("selected");
+    selecionadas.push(cel);
+
+    verificarSelecao();
+}
+
+/* VERIFICA PALAVRA */
+function verificarSelecao() {
+    // Ordena as células selecionadas por índice (y*gridSize + x) para garantir a ordem
+    const celulasOrdenadas = [...selecionadas].sort((a, b) => {
+        let ax = parseInt(a.dataset.x);
+        let ay = parseInt(a.dataset.y);
+        let bx = parseInt(b.dataset.x);
+        let by = parseInt(b.dataset.y);
+        return (ay * gridSize + ax) - (by * gridSize + bx);
+    });
+
+    let palavra = celulasOrdenadas.map(c => c.textContent).join("");
+
+    let index = respostasEscolhidas.indexOf(palavra);
+
+    if (index !== -1 && !progresso[index]) {
+        progresso[index] = true;
+
+        selecionadas.forEach(c => {
+            c.classList.add("found");
+            c.classList.remove("selected");
+        });
+
+        document.getElementById("p"+(index+1)).classList.add("pergunta-ok");
+
+        selecionadas = [];
+    } else {
+        // Desfaz seleção se for muito longa ou não for uma palavra válida (rudimentar, mas funcional)
+        const maiorResposta = Math.max(...respostasEscolhidas.map(r => r.length), 0);
+        if (palavra.length > maiorResposta && maiorResposta > 0) {
+             selecionadas.forEach(c => c.classList.remove("selected"));
+             selecionadas = [];
+        }
+    }
+}
+
+/* INÍCIO DO JOGO */
+function iniciar() {
+    const g = document.getElementById("grid");
+    if (g) g.innerHTML = ""; 
+
+    escolherPerguntas();
+
+    document.getElementById("p1").textContent = perguntasEscolhidas[0] || "1. Sem pergunta";
+    document.getElementById("p2").textContent = perguntasEscolhidas[1] || "2. Sem pergunta";
+    document.getElementById("p3").textContent = perguntasEscolhidas[2] || "3. Sem pergunta";
+
+    grid = Array.from({length:gridSize},()=>Array(gridSize).fill(""));
+    progresso = [false, false, false];
+    selecionadas = [];
+
+    respostasEscolhidas.forEach(r => colocarPalavra(r));
+
+    preencherAleatorio();
+    mostrarGrid();
+}
+
+/* COMEÇA CARREGANDO O ARQUIVO palavra.html */
+carregarDados();
+
+</script>
+
+</body>
+</html>
